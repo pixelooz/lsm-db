@@ -3,7 +3,7 @@ use std::{cmp, io::Read, ops::Bound};
 use bytes::Bytes;
 
 /// Max value length supported by on disk u16 length prefixes.
-pub const MAX_VALUE_LEN: usize = 65535;
+pub const MAX_VAL_LEN: usize = 65535;
 
 /// Max key length supported by on disk u16 length prefixes.
 pub const MAX_KEY_LEN: usize = 65535;
@@ -45,13 +45,13 @@ impl<T: AsRef<[u8]>> PartialOrd for Key<T> {
 }
 
 /// Represents [`Key`] borrowed as a slice of u8.
-type KeySlice<'a> = Key<&'a [u8]>;
+pub type KeySlice<'a> = Key<&'a [u8]>;
 
 /// Represents [`Key`] as an owned vector.
-type KeyVec = Key<Vec<u8>>;
+pub type KeyVec = Key<Vec<u8>>;
 
 /// Represents [`Key`] as owned/cloned [`Bytes`].
-type KeyBytes = Key<Bytes>;
+pub type KeyBytes = Key<Bytes>;
 
 impl<T: AsRef<[u8]>> Key<T> {
     /// Constructs a new key from given params.
@@ -62,6 +62,11 @@ impl<T: AsRef<[u8]>> Key<T> {
     /// Returns borrowed user-key bytes.
     pub fn user_key(&self) -> &[u8] {
         self.key.as_ref()
+    }
+
+    /// Returns whether the key is empty or not.
+    pub fn is_empty(&self) -> bool {
+        self.key.as_ref().is_empty()
     }
 
     /// Returns timestamp.
@@ -212,6 +217,7 @@ pub fn map_user_bound(
     read_ts: u64,
 ) -> (Bound<KeyBytes>, Bound<KeyBytes>) {
     let lower = match lower {
+        Bound::Unbounded => Bound::Unbounded,
         Bound::Included(key) => {
             let key = Bytes::copy_from_slice(key);
             let lower_key = KeyBytes::new(key, read_ts);
@@ -222,9 +228,9 @@ pub fn map_user_bound(
             let lower_key = KeyBytes::new(key, MIN_TS);
             Bound::Excluded(lower_key)
         }
-        Bound::Unbounded => Bound::Unbounded,
     };
     let upper = match upper {
+        Bound::Unbounded => Bound::Unbounded,
         Bound::Included(key) => {
             let key = Bytes::copy_from_slice(key);
             let upper_key = KeyBytes::new(key, MIN_TS);
@@ -235,7 +241,6 @@ pub fn map_user_bound(
             let upper_key = KeyBytes::new(key, MAX_TS);
             Bound::Excluded(upper_key)
         }
-        Bound::Unbounded => Bound::Unbounded,
     };
     (lower, upper)
 }
