@@ -4,7 +4,6 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Instant,
 };
 
 use bytes::Bytes;
@@ -12,9 +11,9 @@ use crossbeam_skiplist::SkipMap;
 
 use crate::{
     ensure,
-    error::{Result, StorageError},
+    error::Result,
     iterator::StorageIterator,
-    key::{KeyBytes, KeySlice, MAX_KEY_LEN, MAX_VAL_LEN, Value, ValueRef, map_user_bound},
+    key::{KeyBytes, KeySlice, MAX_KEY_LEN, MAX_VAL_LEN, Value, ValueRef},
     yeet,
 };
 
@@ -98,7 +97,7 @@ impl MemTable {
     pub fn scan(&self, lower: Bound<KeySlice<'_>>, upper: Bound<KeySlice<'_>>) -> MemTableIterator {
         let lower = lower.map(|x| x.to_key_bytes());
         let upper = upper.map(|x| x.to_key_bytes());
-        let mut curr = seek_bound(&self.skipmap, &lower, &upper);
+        let curr = seek_bound(&self.skipmap, &lower, &upper);
         MemTableIterator {
             skipmap: Arc::clone(&self.skipmap),
             upper,

@@ -1,4 +1,4 @@
-#![allow(dead_code, unused)]
+#![allow(dead_code, unused_variables)]
 
 pub mod error;
 pub mod iterator;
