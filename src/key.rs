@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::{cmp, io::Read, ops::Bound};
 
 use bytes::Bytes;
 
@@ -20,6 +20,28 @@ pub const MIN_TS: u64 = 0;
 pub struct Key<T: AsRef<[u8]>> {
     key: T,
     ts: u64,
+}
+
+impl<T: AsRef<[u8]>> PartialEq for Key<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.user_key() == other.user_key() && self.ts == other.ts
+    }
+}
+
+impl<T: AsRef<[u8]>> Eq for Key<T> {}
+
+impl<T: AsRef<[u8]>> Ord for Key<T> {
+    fn cmp(&self, other: &Self) -> cmp::Ordering {
+        self.user_key()
+            .cmp(other.user_key())
+            .then(self.ts().cmp(&other.ts()).reverse())
+    }
+}
+
+impl<T: AsRef<[u8]>> PartialOrd for Key<T> {
+    fn partial_cmp(&self, other: &Self) -> Option<cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 /// Represents [`Key`] borrowed as a slice of u8.
@@ -178,4 +200,42 @@ impl ValueRef<'_> {
             ValueRef::Delete => None,
         }
     }
+}
+
+/// Converts user-key scan bounds into timestamped [`KeyBytes`] bounds at `read_ts`.
+///
+/// Because keys sort by user key ascending and timestamp descending, the boundary timestamps differ
+/// so excluded keys skip all versions and included upper keys still catch every version.
+pub fn map_user_bound(
+    lower: Bound<&[u8]>,
+    upper: Bound<&[u8]>,
+    read_ts: u64,
+) -> (Bound<KeyBytes>, Bound<KeyBytes>) {
+    let lower = match lower {
+        Bound::Included(key) => {
+            let key = Bytes::copy_from_slice(key);
+            let lower_key = KeyBytes::new(key, read_ts);
+            Bound::Included(lower_key)
+        }
+        Bound::Excluded(key) => {
+            let key = Bytes::copy_from_slice(key);
+            let lower_key = KeyBytes::new(key, MIN_TS);
+            Bound::Excluded(lower_key)
+        }
+        Bound::Unbounded => Bound::Unbounded,
+    };
+    let upper = match upper {
+        Bound::Included(key) => {
+            let key = Bytes::copy_from_slice(key);
+            let upper_key = KeyBytes::new(key, MIN_TS);
+            Bound::Included(upper_key)
+        }
+        Bound::Excluded(key) => {
+            let key = Bytes::copy_from_slice(key);
+            let upper_key = KeyBytes::new(key, MAX_TS);
+            Bound::Excluded(upper_key)
+        }
+        Bound::Unbounded => Bound::Unbounded,
+    };
+    (lower, upper)
 }
