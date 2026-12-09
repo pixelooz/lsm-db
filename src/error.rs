@@ -28,3 +28,38 @@ pub enum StorageError {
     #[error("transactional write conflict: {0}")]
     WriteConflict(String),
 }
+
+/// Returns early from the current function with a [`StorageError`].
+///
+/// Works for both unit variants (like `yeet!(Closed)`) and `String`-backed variants with
+/// `format!`-style arguments (like `yeet!(InvalidInput, "key is empty")`).
+#[macro_export]
+macro_rules! yeet {
+    ($no_arg:ident) => {
+        return ::std::result::Result::Err($crate::error::StorageError::$no_arg)
+    };
+    ($variant:ident, $($args:tt)+) => {
+        return ::std::result::Result::Err(
+            $crate::error::StorageError::$variant(::std::format!($($args)+))
+        )
+    };
+}
+
+/// Checks a condition and returns early with a [`StorageError`] if it is false.
+///
+/// Built on top of [`yeet!`] so the error message is only formatted when `cond` fails.
+/// Supports both unit variants (`ensure!(!closed, Closed)`) and formatted message
+/// variants (`ensure!(crc == expected, Corruption, "checksum mismatch")`).
+#[macro_export]
+macro_rules! ensure {
+    ($cond:expr, $no_arg:ident) => {
+        if !$cond {
+            $crate::yeet!($no_arg);
+        }
+    };
+    ($cond:expr, $variant:ident, $($args:tt)+) => {
+        if !$cond {
+            $crate::yeet!($variant, $($args)+);
+        }
+    };
+}
