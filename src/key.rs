@@ -9,10 +9,10 @@ pub const MAX_VAL_LEN: usize = 65535;
 pub const MAX_KEY_LEN: usize = 65535;
 
 /// Largest Timestamp (sorts first for a user key).
-pub const MAX_TS: u64 = u64::MAX;
+pub const TS_MAX: u64 = u64::MAX;
 
 /// Smallest Timestamp (sorts last for a user key).
-pub const MIN_TS: u64 = 0;
+pub const TS_MIN: u64 = 0;
 
 /// Represents the user-key with timestamp for the storage engine. Key is any type that can be
 /// borrowed as a slice of u8.
@@ -116,14 +116,14 @@ impl KeyVec {
     pub fn empty() -> Self {
         Key {
             key: vec![],
-            ts: MIN_TS,
+            ts: TS_MIN,
         }
     }
 
     /// Clears the key buffer (keeping its capacity) and resets the timestamp to [`MIN_TS`].
     pub fn clear(&mut self) {
         self.key.clear();
-        self.ts = MIN_TS;
+        self.ts = TS_MIN;
     }
 
     /// Overwrites this key from `slice`, reusing the existing buffer.
@@ -211,7 +211,7 @@ impl ValueRef<'_> {
 ///
 /// Because keys sort by user key ascending and timestamp descending, the boundary timestamps differ
 /// so excluded keys skip all versions and included upper keys still catch every version.
-pub fn map_user_bound(
+pub fn map_user_bounds(
     lower: Bound<&[u8]>,
     upper: Bound<&[u8]>,
     read_ts: u64,
@@ -225,7 +225,7 @@ pub fn map_user_bound(
         }
         Bound::Excluded(key) => {
             let key = Bytes::copy_from_slice(key);
-            let lower_key = KeyBytes::new(key, MIN_TS);
+            let lower_key = KeyBytes::new(key, TS_MIN);
             Bound::Excluded(lower_key)
         }
     };
@@ -233,12 +233,12 @@ pub fn map_user_bound(
         Bound::Unbounded => Bound::Unbounded,
         Bound::Included(key) => {
             let key = Bytes::copy_from_slice(key);
-            let upper_key = KeyBytes::new(key, MIN_TS);
+            let upper_key = KeyBytes::new(key, TS_MIN);
             Bound::Included(upper_key)
         }
         Bound::Excluded(key) => {
             let key = Bytes::copy_from_slice(key);
-            let upper_key = KeyBytes::new(key, MAX_TS);
+            let upper_key = KeyBytes::new(key, TS_MAX);
             Bound::Excluded(upper_key)
         }
     };

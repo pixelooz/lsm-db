@@ -33,7 +33,6 @@ pub enum StorageError {
 ///
 /// Works for both unit variants (like `yeet!(Closed)`) and `String`-backed variants with
 /// `format!`-style arguments (like `yeet!(InvalidInput, "key is empty")`).
-#[macro_export]
 macro_rules! yeet {
     ($no_arg:ident) => {
         return ::std::result::Result::Err($crate::error::StorageError::$no_arg)
@@ -50,7 +49,6 @@ macro_rules! yeet {
 /// Built on top of [`yeet!`] so the error message is only formatted when `cond` fails.
 /// Supports both unit variants (`ensure!(!closed, Closed)`) and formatted message
 /// variants (`ensure!(crc == expected, Corruption, "checksum mismatch")`).
-#[macro_export]
 macro_rules! ensure {
     ($cond:expr, $no_arg:ident) => {
         if !$cond {
@@ -59,7 +57,9 @@ macro_rules! ensure {
     };
     ($cond:expr, $variant:ident, $($args:tt)+) => {
         if !$cond {
-            $crate::yeet!($variant, $($args)+);
+            $crate::error::yeet!($variant, $($args)+);
         }
     };
 }
+
+pub(crate) use {ensure, yeet};

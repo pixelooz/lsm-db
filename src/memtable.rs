@@ -10,11 +10,9 @@ use bytes::Bytes;
 use crossbeam_skiplist::SkipMap;
 
 use crate::{
-    ensure,
-    error::Result,
+    error::{Result, ensure, yeet},
     iterator::StorageIterator,
     key::{KeyBytes, KeySlice, MAX_KEY_LEN, MAX_VAL_LEN, Value, ValueRef},
-    yeet,
 };
 
 /// In-memory sorted write buffer backed by a lock-free skiplist.
@@ -22,7 +20,7 @@ use crate::{
 /// New writes land here before being frozen into immutable memtables and flushed to L0 SSTs.
 /// Entries are keyed by `(user_key, ts)` and sorted by user key ascending, then timestamp
 /// descending, so newer versions always appear first.
-pub(crate) struct MemTable {
+pub struct MemTable {
     skipmap: Arc<SkipMap<KeyBytes, Value>>,
     id: usize,
     approximate_size: AtomicUsize,
@@ -44,7 +42,7 @@ impl MemTable {
     }
 
     /// Returns the approximate byte size of keys, timestamps, and values written so far.
-    pub fn aproximate_size(&self) -> usize {
+    pub fn approximate_size(&self) -> usize {
         self.approximate_size.load(Ordering::Relaxed)
     }
 
@@ -76,19 +74,17 @@ impl MemTable {
     ///
     /// Returns `Some(Value::Delete)` if the newest visible version is a tombstone so callers know
     /// not to fall through to older memtables or SSTs, or `None` if no matching version exists.
-    pub fn get(&self, user_key: &[u8], read_ts: u64) -> Result<Option<Value>> {
+    pub fn get(&self, user_key: &[u8], read_ts: u64) -> Option<Value> {
         if user_key.is_empty() || user_key.len() > MAX_KEY_LEN {
-            yeet!(InvalidInput, "key either empty or too large")
+            return None;
         }
         let key_bytes = Bytes::copy_from_slice(user_key);
         let probe = KeyBytes::new(key_bytes, read_ts);
-        let Some(entry) = self.skipmap.lower_bound(Bound::Included(&probe)) else {
-            return Ok(None);
-        };
-        if entry.key().user_key() == user_key {
-            return Ok(Some(entry.value().clone()));
+        let entry = self.skipmap.lower_bound(Bound::Included(&probe))?;
+        if user_key == entry.key().user_key() {
+            return Some(entry.value().clone());
         }
-        Ok(None)
+        None
     }
 
     /// Creates a [`MemTableIterator`] over the given timestamped key bounds.
@@ -127,7 +123,7 @@ fn seek_bound(
 ///
 /// Steps across entries by re-probing the underlying `SkipMap` on each call to the
 /// [`next`](StorageIterator::next) function.
-pub(crate) struct MemTableIterator {
+pub struct MemTableIterator {
     skipmap: Arc<SkipMap<KeyBytes, Value>>,
     upper: Bound<KeyBytes>,
     current: Option<(KeyBytes, Value)>,
