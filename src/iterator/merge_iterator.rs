@@ -71,7 +71,7 @@ impl<I> StorageIterator for MergeIterator<I>
 where
     I: 'static + for<'a> StorageIterator<KeyType<'a> = KeySlice<'a>>,
 {
-    type KeyType<'a> = KeySlice<'a>;
+    type KeyType<'a> = I::KeyType<'a>;
 
     fn key(&self) -> Self::KeyType<'_> {
         self.current.as_ref().expect("is_valid").1.key()
@@ -90,12 +90,18 @@ where
             Some(curr) => curr,
             None => return Ok(()),
         };
-        while let Some(mut heap_top) = self.iters.peek_mut()
-            && current.1.key() == heap_top.0.1.key()
-        {
+        loop {
+            let mut heap_top = match self.iters.peek_mut() {
+                Some(heap_top) => heap_top,
+                None => break,
+            };
+            if current.1.key() != heap_top.0.1.key() {
+                break;
+            }
             match heap_top.0.1.next() {
                 Err(err) => {
                     PeekMut::pop(heap_top);
+                    self.iters.clear();
                     self.current = None;
                     return Err(err);
                 }
