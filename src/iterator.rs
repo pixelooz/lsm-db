@@ -1,3 +1,7 @@
+pub mod fused_iterator;
+pub mod merge_iterator;
+pub mod two_merge_iterator;
+
 use crate::{error::Result, key::ValueRef};
 
 /// Cursor-style iterator shared across every storage layer (memtables, blocks, SSTs, and merged views).
