@@ -93,22 +93,30 @@ where
         while let Some(mut heap_top) = self.iters.peek_mut()
             && current.1.key() == heap_top.0.1.key()
         {
-            if let Err(err) = heap_top.0.1.next() {
-                PeekMut::pop(heap_top);
-                self.current = None;
+            match heap_top.0.1.next() {
+                Err(err) => {
+                    PeekMut::pop(heap_top);
+                    self.current = None;
+                    return Err(err);
+                }
+                Ok(_) => {
+                    if !heap_top.0.1.is_valid() {
+                        PeekMut::pop(heap_top);
+                    }
+                }
+            }
+        }
+        match current.1.next() {
+            Err(err) => {
+                self.iters.clear();
                 return Err(err);
             }
-            if !heap_top.0.1.is_valid() {
-                PeekMut::pop(heap_top);
+            Ok(_) => {
+                if !current.1.is_valid() {
+                    self.current = self.iters.pop().map(|x| x.0);
+                    return Ok(());
+                }
             }
-        }
-        if let Err(err) = current.1.next() {
-            self.iters.clear();
-            return Err(err);
-        }
-        if !current.1.is_valid() {
-            self.current = self.iters.pop().map(|x| x.0);
-            return Ok(());
         }
         if let Some(mut heap_top) = self.iters.peek_mut()
             && heap_top.0 < current
