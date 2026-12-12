@@ -49,7 +49,7 @@ macro_rules! yeet {
 /// Built on top of [`yeet!`] so the error message is only formatted when `cond` fails.
 /// Supports both unit variants (`ensure!(!closed, Closed)`) and formatted message
 /// variants (`ensure!(crc == expected, Corruption, "checksum mismatch")`).
-macro_rules! ensure {
+macro_rules! require {
     ($cond:expr, $no_arg:ident) => {
         if !$cond {
             $crate::yeet!($no_arg);
@@ -62,4 +62,4 @@ macro_rules! ensure {
     };
 }
 
-pub(crate) use {ensure, yeet};
+pub(crate) use {require, yeet};

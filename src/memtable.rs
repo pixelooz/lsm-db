@@ -10,7 +10,7 @@ use bytes::Bytes;
 use crossbeam_skiplist::SkipMap;
 
 use crate::{
-    error::{Result, ensure, yeet},
+    error::{Result, require, yeet},
     iterator::StorageIterator,
     key::{KeyBytes, KeySlice, MAX_KEY_LEN, MAX_VAL_LEN, Value, ValueRef},
 };
@@ -59,7 +59,7 @@ impl MemTable {
             yeet!(InvalidInput, "key either empty or too large")
         }
         if let ValueRef::Put(value) = value {
-            ensure!(value.len() <= MAX_VAL_LEN, InvalidInput, "value too large")
+            require!(value.len() <= MAX_VAL_LEN, InvalidInput, "value too large")
         }
         let entry_size =
             user_key.user_key_len() + size_of::<u64>() + value.as_bytes().map_or(0, |v| v.len());
