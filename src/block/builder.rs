@@ -2,7 +2,7 @@ use bytes::BufMut;
 
 use crate::{
     block::{Block, KIND_DELETE, KIND_PUT},
-    error::{Result, yeet},
+    error::{Result, require, yeet},
     key::{KeySlice, KeyVec, MAX_KEY_LEN, MAX_VAL_LEN, ValueRef},
 };
 
@@ -45,6 +45,13 @@ impl BlockBuilder {
         if key.is_empty() || key.user_key_len() > MAX_KEY_LEN {
             yeet!(InvalidInput, "key either empty or too large");
         }
+        if !key.is_empty() {
+            require!(
+                self.last_key.as_key_slice() < key,
+                InvalidInput,
+                "key is not strictly increasing"
+            );
+        }
         match value.as_bytes() {
             Some(items) if items.len() > MAX_VAL_LEN => {
                 yeet!(InvalidInput, "value too large")
@@ -59,7 +66,7 @@ impl BlockBuilder {
             ValueRef::Delete => 13 + rest_len,
         };
         if !self.is_empty() {
-            if self.estimate_size() + entry_len + 2 > self.block_size {
+            if self.estimated_size() + entry_len + 2 > self.block_size {
                 return Ok(false);
             }
             if u16::try_from(self.data.len()).is_err() {
@@ -119,7 +126,7 @@ impl BlockBuilder {
     }
 
     /// Returns the current encoded byte size (`data` + `u16` offsets + `u16` entry count).
-    pub fn estimate_size(&self) -> usize {
+    pub fn estimated_size(&self) -> usize {
         self.data.len() + self.offsets.len() * 2 + 2
     }
 

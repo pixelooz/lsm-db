@@ -1,6 +1,8 @@
 pub mod builder;
+pub mod iterator;
 
 pub use builder::BlockBuilder;
+pub use iterator::BlockIterator;
 
 use bytes::{Buf, BufMut, Bytes};
 
