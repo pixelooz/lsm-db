@@ -1,3 +1,7 @@
+pub mod builder;
+
+pub use builder::BlockBuilder;
+
 use bytes::{Buf, BufMut, Bytes};
 
 use crate::{
