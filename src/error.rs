@@ -52,11 +52,19 @@ macro_rules! yeet {
 macro_rules! require {
     ($cond:expr, $no_arg:ident) => {
         if !$cond {
-            $crate::yeet!($no_arg);
+            ::std::eprintln!("requirement `{}` failed ({}:{})",
+                ::std::stringify!($cond),
+                ::std::file!(), ::std::line!(),
+            );
+            $crate::error::yeet!($no_arg);
         }
     };
     ($cond:expr, $variant:ident, $($args:tt)+) => {
         if !$cond {
+            ::std::eprintln!("requirement `{}` failed ({}:{})",
+                ::std::stringify!($cond),
+                ::std::file!(), ::std::line!(),
+            );
             $crate::error::yeet!($variant, $($args)+);
         }
     };
