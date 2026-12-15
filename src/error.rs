@@ -12,6 +12,10 @@ pub enum StorageError {
     #[error("i/o error: {0}")]
     IoError(#[from] io::Error),
 
+    /// Any errors that don't need a well documented type or sometimes for convinience.
+    #[error(transparent)]
+    Any(#[from] anyhow::Error),
+
     /// Caller Violations.
     #[error("invalid input: {0}")]
     InvalidInput(String),
