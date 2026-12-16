@@ -81,7 +81,7 @@ impl MemTable {
         let key_bytes = Bytes::copy_from_slice(user_key);
         let probe = KeyBytes::new(key_bytes, read_ts);
         let entry = self.skipmap.lower_bound(Bound::Included(&probe))?;
-        if user_key == entry.key().raw_bytes_ref() {
+        if user_key == entry.key().bytes_ref() {
             return Some(entry.value().clone());
         }
         None

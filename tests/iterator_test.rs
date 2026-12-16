@@ -150,7 +150,7 @@ where
     let mut out = Vec::new();
     while iter.is_valid() {
         out.push((
-            iter.key().raw_bytes_ref().to_vec(),
+            iter.key().bytes_ref().to_vec(),
             iter.key().ts(),
             iter.value().to_owned(),
         ));

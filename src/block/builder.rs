@@ -83,7 +83,7 @@ impl BlockBuilder {
             .put_u16(u16::try_from(overlap_len).expect("should fit u16"));
         self.data
             .put_u16(u16::try_from(rest_len).expect("should fit u16"));
-        self.data.put(&key.raw_bytes_ref()[overlap_len..]);
+        self.data.put(&key.bytes_ref()[overlap_len..]);
         self.data.put_u64(key.ts());
         match value {
             ValueRef::Put(items) => {
@@ -155,9 +155,9 @@ impl BlockBuilder {
 /// Counts the shared leading prefix byte length between `first_key` and `curr_key`'s user keys.
 fn count_overlap(first_key: KeySlice<'_>, curr_key: KeySlice<'_>) -> usize {
     first_key
-        .raw_bytes_ref()
+        .bytes_ref()
         .iter()
-        .zip(curr_key.raw_bytes_ref().iter())
+        .zip(curr_key.bytes_ref().iter())
         .take_while(|(a, b)| a == b)
         .count()
 }
