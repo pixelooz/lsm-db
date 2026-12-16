@@ -4,10 +4,12 @@ use std::{fs::File, io::Write, mem::DropGuard, os::unix::fs::FileExt, path::Path
 
 use anyhow::Context;
 pub use bloom::Bloom;
+use bytes::BufMut;
 
 use crate::{
     block::Block,
-    error::{Result, yeet},
+    error::{Result, require, yeet},
+    key::KeyBytes,
 };
 
 /// Concurrent block cache shared across SSTables, keyed by `(sst_id, block_idx)`.
@@ -90,5 +92,90 @@ impl FileObject {
         let file = Some(File::open(path)?);
         let size = file.as_ref().unwrap().metadata()?.len();
         Ok(Self { file, size })
+    }
+}
+
+/// Index entry describing a single data block inside an SSTable.
+///
+/// Stored in sorted order in the SSTable metadata section so lookups can binary-search
+/// `first_key` / `last_key` bounds before issuing disk reads for the block itself.
+///
+/// # Wire Format (big-endian)
+///
+/// A slice of `BlockMeta` values encodes as:
+///
+/// ```text
+/// +---------------+------------------------------------------------+--------------+
+/// | entries (u32) | BlockMeta 0 | BlockMeta 1 | ... | BlockMeta N  | crc32 (u32)  |
+/// +---------------+------------------------------------------------+--------------+
+/// |<---------------------- covered by crc32 ---------------------->|
+/// ```
+///
+/// Each `BlockMeta` entry encodes as:
+///
+/// ```text
+/// +--------------+--------------------+-------------------+--------------------+
+/// | offset (u64) | first_key_len (u16)| first_key (bytes) | first_key_ts (u64) |
+/// +--------------+--------------------+-------------------+--------------------+
+/// | last_key_len (u16) | last_key (bytes) | last_key_ts (u64)                  |
+/// +--------------------+------------------+------------------------------------+
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockMeta {
+    /// First (smallest) timestamped key stored in this data block.
+    pub first_key: KeyBytes,
+    /// Starting byte offset of this data block from the beginning of the SSTable file.
+    pub offset: u64,
+    /// Last (largest) timestamped key stored in this data block.
+    pub last_key: KeyBytes,
+}
+
+impl BlockMeta {
+    /// Serializes `block_metas` into `buffer` using the big-endian layout documented on [`BlockMeta`],
+    /// appending a trailing `crc32` checksum over the encoded `entries` count and all meta entries.
+    ///
+    /// Returns `InvalidInput` if `block_metas` is empty, or an error if the entry count or any key
+    /// length overflows its `u32` / `u16` prefix.
+    pub fn encode(block_metas: &[BlockMeta], buffer: &mut Vec<u8>) -> Result<()> {
+        require!(
+            !block_metas.is_empty(),
+            InvalidInput,
+            "metas cannot be empty"
+        );
+        let original_index = buffer.len();
+
+        let mut additional = 0;
+        additional += 4; // entries
+        for meta in block_metas {
+            additional += size_of::<u64>(); // offset
+            additional += size_of::<u16>(); // first key len
+            additional += meta.first_key.len(); // first key bytes
+            additional += size_of::<u64>(); // first key ts
+            additional += size_of::<u16>(); // last key len
+            additional += meta.last_key.len(); // last key bytes
+            additional += size_of::<u64>(); // last key ts
+        }
+        additional += 4; // crc
+        buffer.reserve(additional);
+
+        let entries = u32::try_from(block_metas.len()).context("invalid block_metas len")?;
+        buffer.put_u32(entries);
+        for meta in block_metas {
+            buffer.put_u64(meta.offset);
+
+            let first_key = &meta.first_key;
+            let key_len = u16::try_from(first_key.len()).context("invalid first_key len")?;
+            buffer.put_u16(key_len);
+            buffer.put(first_key.bytes_ref());
+            buffer.put_u64(first_key.ts());
+
+            let last_key = &meta.last_key;
+            let key_len = u16::try_from(last_key.len()).context("invalid last_key len")?;
+            buffer.put_u16(key_len);
+            buffer.put(last_key.bytes_ref());
+            buffer.put_u64(last_key.ts());
+        }
+        buffer.put_u32(crc32fast::hash(&buffer[original_index..]));
+        Ok(())
     }
 }
