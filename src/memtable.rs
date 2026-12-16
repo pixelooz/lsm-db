@@ -55,14 +55,14 @@ impl MemTable {
     ///
     /// Rejects empty keys and keys or values exceeding [`MAX_KEY_LEN`] / [`MAX_VAL_LEN`].
     pub fn put(&self, user_key: KeySlice<'_>, value: ValueRef<'_>) -> Result<()> {
-        if user_key.is_empty() || user_key.user_key_len() > MAX_KEY_LEN {
+        if user_key.is_empty() || user_key.len() > MAX_KEY_LEN {
             yeet!(InvalidInput, "key either empty or too large")
         }
         if let ValueRef::Put(value) = value {
             require!(value.len() <= MAX_VAL_LEN, InvalidInput, "value too large")
         }
         let entry_size =
-            user_key.user_key_len() + size_of::<u64>() + value.as_bytes().map_or(0, |v| v.len());
+            user_key.len() + size_of::<u64>() + value.as_bytes().map_or(0, |v| v.len());
         self.skipmap
             .insert(user_key.to_key_bytes(), value.to_owned());
         self.approximate_size
@@ -81,7 +81,7 @@ impl MemTable {
         let key_bytes = Bytes::copy_from_slice(user_key);
         let probe = KeyBytes::new(key_bytes, read_ts);
         let entry = self.skipmap.lower_bound(Bound::Included(&probe))?;
-        if user_key == entry.key().user_key() {
+        if user_key == entry.key().raw_bytes_ref() {
             return Some(entry.value().clone());
         }
         None

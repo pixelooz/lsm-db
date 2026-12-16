@@ -36,7 +36,7 @@ fn scan_user_range(
 
     collect_entries(iter)
         .into_iter()
-        .map(|(k, _)| (k.user_key().to_vec(), k.ts()))
+        .map(|(k, _)| (k.raw_bytes_ref().to_vec(), k.ts()))
         .collect()
 }
 
@@ -497,8 +497,8 @@ fn concurrent_writes_and_scans_preserve_order_and_durability() {
                         }
                         if bounded {
                             assert!(
-                                curr.user_key() >= b"k_0050".as_slice()
-                                    && curr.user_key() < b"k_0200".as_slice()
+                                curr.raw_bytes_ref() >= b"k_0050".as_slice()
+                                    && curr.raw_bytes_ref() < b"k_0200".as_slice()
                             );
                         }
                         let _ = iter.value();

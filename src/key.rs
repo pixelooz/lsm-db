@@ -24,7 +24,7 @@ pub struct Key<T: AsRef<[u8]>> {
 
 impl<T: AsRef<[u8]>> PartialEq for Key<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.user_key() == other.user_key() && self.ts == other.ts
+        self.raw_bytes_ref() == other.raw_bytes_ref() && self.ts == other.ts
     }
 }
 
@@ -32,8 +32,8 @@ impl<T: AsRef<[u8]>> Eq for Key<T> {}
 
 impl<T: AsRef<[u8]>> Ord for Key<T> {
     fn cmp(&self, other: &Self) -> cmp::Ordering {
-        self.user_key()
-            .cmp(other.user_key())
+        self.raw_bytes_ref()
+            .cmp(other.raw_bytes_ref())
             .then(self.ts().cmp(&other.ts()).reverse())
     }
 }
@@ -60,7 +60,7 @@ impl<T: AsRef<[u8]>> Key<T> {
     }
 
     /// Returns borrowed user-key bytes.
-    pub fn user_key(&self) -> &[u8] {
+    pub fn raw_bytes_ref(&self) -> &[u8] {
         self.key.as_ref()
     }
 
@@ -75,8 +75,8 @@ impl<T: AsRef<[u8]>> Key<T> {
     }
 
     /// Returns the length of the user key.
-    pub fn user_key_len(&self) -> usize {
-        self.user_key().len()
+    pub fn len(&self) -> usize {
+        self.raw_bytes_ref().len()
     }
 
     /// Consumes self and returns owned key and timestamp.
@@ -129,7 +129,7 @@ impl KeyVec {
     /// Overwrites this key from `slice`, reusing the existing buffer.
     pub fn set_from_slice(&mut self, slice: KeySlice<'_>) {
         self.key.clear();
-        self.key.copy_from_slice(slice.user_key());
+        self.key.copy_from_slice(slice.raw_bytes_ref());
     }
 
     /// Updates the timestamp.

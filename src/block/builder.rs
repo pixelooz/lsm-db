@@ -42,7 +42,7 @@ impl BlockBuilder {
     /// oversized entry still fits in a single-entry block. Returns `InvalidInput` if `key` is
     /// empty or longer than `MAX_KEY_LEN`, or if a `Put` value exceeds `MAX_VAL_LEN`.
     pub fn add(&mut self, key: KeySlice<'_>, value: ValueRef<'_>) -> Result<bool> {
-        if key.is_empty() || key.user_key_len() > MAX_KEY_LEN {
+        if key.is_empty() || key.len() > MAX_KEY_LEN {
             yeet!(InvalidInput, "key either empty or too large");
         }
         if !key.is_empty() {
@@ -60,7 +60,7 @@ impl BlockBuilder {
         }
         let first_key = self.first_key.as_key_slice();
         let overlap_len = count_overlap(first_key, key);
-        let rest_len = key.user_key_len() - overlap_len;
+        let rest_len = key.len() - overlap_len;
         let entry_len = match value {
             ValueRef::Put(items) => 15 + rest_len + items.len(),
             ValueRef::Delete => 13 + rest_len,
@@ -83,7 +83,7 @@ impl BlockBuilder {
             .put_u16(u16::try_from(overlap_len).expect("should fit u16"));
         self.data
             .put_u16(u16::try_from(rest_len).expect("should fit u16"));
-        self.data.put(&key.user_key()[overlap_len..]);
+        self.data.put(&key.raw_bytes_ref()[overlap_len..]);
         self.data.put_u64(key.ts());
         match value {
             ValueRef::Put(items) => {
@@ -155,9 +155,9 @@ impl BlockBuilder {
 /// Counts the shared leading prefix byte length between `first_key` and `curr_key`'s user keys.
 fn count_overlap(first_key: KeySlice<'_>, curr_key: KeySlice<'_>) -> usize {
     first_key
-        .user_key()
+        .raw_bytes_ref()
         .iter()
-        .zip(curr_key.user_key().iter())
+        .zip(curr_key.raw_bytes_ref().iter())
         .take_while(|(a, b)| a == b)
         .count()
 }
