@@ -4,7 +4,7 @@ use std::{fs::File, io::Write, mem::DropGuard, os::unix::fs::FileExt, path::Path
 
 use anyhow::Context;
 pub use bloom::Bloom;
-use bytes::BufMut;
+use bytes::{Buf, BufMut, Bytes};
 
 use crate::{
     block::Block,
@@ -131,6 +131,16 @@ pub struct BlockMeta {
 }
 
 impl BlockMeta {
+    /// Creates a [`BlockMeta`] describing a block starting at file offset `offset` covering
+    /// keys in `[first_key, last_key]`.
+    pub fn new(first_key: KeyBytes, offset: u64, last_key: KeyBytes) -> Self {
+        Self {
+            first_key,
+            offset,
+            last_key,
+        }
+    }
+
     /// Serializes `block_metas` into `buffer` using the big-endian layout documented on [`BlockMeta`],
     /// appending a trailing `crc32` checksum over the encoded `entries` count and all meta entries.
     ///
@@ -158,24 +168,99 @@ impl BlockMeta {
         additional += 4; // crc
         buffer.reserve(additional);
 
-        let entries = u32::try_from(block_metas.len()).context("invalid block_metas len")?;
-        buffer.put_u32(entries);
+        let entry_count =
+            u32::try_from(block_metas.len()).context("block meta lenght exceeds bounds")?;
+        buffer.put_u32(entry_count);
         for meta in block_metas {
             buffer.put_u64(meta.offset);
 
             let first_key = &meta.first_key;
-            let key_len = u16::try_from(first_key.len()).context("invalid first_key len")?;
+            let key_len = u16::try_from(first_key.len()).context("invalid key len")?;
             buffer.put_u16(key_len);
             buffer.put(first_key.bytes_ref());
             buffer.put_u64(first_key.ts());
 
             let last_key = &meta.last_key;
-            let key_len = u16::try_from(last_key.len()).context("invalid last_key len")?;
+            let key_len = u16::try_from(last_key.len()).context("invalid key len")?;
             buffer.put_u16(key_len);
             buffer.put(last_key.bytes_ref());
             buffer.put_u64(last_key.ts());
         }
         buffer.put_u32(crc32fast::hash(&buffer[original_index..]));
         Ok(())
+    }
+
+    /// Decodes a `Vec<BlockMeta>` from the big-endian wire layout documented on [`BlockMeta`].
+    ///
+    /// Expects `buffer` to hold:
+    ///
+    /// ```text
+    /// [ entries (u32) | BlockMeta 0..entries | crc32 (u32) ]
+    /// ```
+    ///
+    /// Validates the trailing `crc32` (computed over `buffer[..len - 4]`), minimum entry size,
+    /// non-empty key ordering (`first_key <= last_key`, `prev.last_key < curr.first_key`), and
+    /// that all metadata bytes are consumed. Returns `Corruption` on checksum mismatch or
+    /// malformed framing.
+    pub fn decode(buffer: &[u8]) -> Result<Vec<BlockMeta>> {
+        require!(buffer.len() >= 8, Corruption, "invalid buffer length");
+        let read_crc = (&buffer[buffer.len() - 4..]).get_u32();
+        let curr_crc = crc32fast::hash(&buffer[..buffer.len() - 4]);
+        require!(read_crc == curr_crc, Corruption, "crc hash mismatch");
+        let num_entries =
+            usize::try_from((&buffer[..4]).get_u32()).context("u32 doesn't fit usize")?;
+        require!(num_entries >= 1, Corruption, "must have atleast one entry");
+        let mut metadata = &buffer[4..buffer.len() - 4];
+        let rem = metadata.len() / 30;
+        require!(num_entries <= rem, Corruption, "invalid entry count");
+        let mut block_metas: Vec<BlockMeta> = Vec::with_capacity(num_entries);
+        for i in 0..num_entries {
+            require!(metadata.remaining() >= 10, Corruption, "not enough bytes");
+            let offset = metadata.get_u64();
+            if i == 0 {
+                require!(offset == 0, Corruption, "first offset is not 0");
+            }
+            let first_key_len = usize::from(metadata.get_u16());
+            require!(first_key_len >= 1, Corruption, "key should not be emtpy");
+            require!(
+                metadata.remaining() >= first_key_len + 8 + 2,
+                Corruption,
+                "out of bounds"
+            );
+            let key_data = &metadata[..first_key_len];
+            metadata.advance(first_key_len);
+            let first_key_ts = metadata.get_u64();
+            let bytes = Bytes::copy_from_slice(key_data);
+            let first_key = KeyBytes::new(bytes, first_key_ts);
+            let last_key_len = usize::from(metadata.get_u16());
+            require!(last_key_len >= 1, Corruption, "key should not be emtpy");
+            require!(
+                metadata.remaining() >= last_key_len + 8,
+                Corruption,
+                "out of bounds"
+            );
+            let key_data = &metadata[..last_key_len];
+            metadata.advance(last_key_len);
+            let last_key_ts = metadata.get_u64();
+            let bytes = Bytes::copy_from_slice(key_data);
+            let last_key = KeyBytes::new(bytes, last_key_ts);
+            require!(first_key <= last_key, Corruption, "keys in wrong order");
+            let curr = BlockMeta::new(first_key, offset, last_key);
+            if let Some(prev) = block_metas.last() {
+                require!(
+                    prev.last_key < curr.first_key,
+                    Corruption,
+                    "keys not strictly increasing"
+                );
+                require!(
+                    prev.offset < curr.offset,
+                    Corruption,
+                    "offset not strictly increasing"
+                );
+            }
+            block_metas.push(curr);
+        }
+        require!(metadata.is_empty(), Corruption, "metadata should be empty");
+        Ok(block_metas)
     }
 }
