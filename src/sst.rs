@@ -356,35 +356,50 @@ impl SsTable {
             "version number mismatch"
         );
         require!(magic == MAGIC_NUMBER, Corruption, "magic number mismatch");
-        require!(0 < meta_offset, Corruption, "invalid meta offset");
+        require!(
+            0 < meta_offset,
+            Corruption,
+            "meta offset `{meta_offset}` must be greater than 0"
+        );
         require!(
             meta_offset < bloom_offset,
             Corruption,
-            "offset in an unexpected order"
+            "meta offset and bloom offset are out of order",
+        );
+        require!(
+            bloom_offset <= footer_offset,
+            Corruption,
+            "bloom offset and footer offset are out of order"
         );
         let meta_section = object.read(meta_offset, bloom_offset - meta_offset)?;
         let block_metas = BlockMeta::decode(&meta_section)?;
 
         let last_block = block_metas.last().expect("must have one block");
-        require!(
-            meta_offset - last_block.offset > 4,
-            Corruption,
-            "no crc present in the last block"
-        );
+        match meta_offset.checked_sub(last_block.offset) {
+            Some(diff) if diff <= 4 => {
+                yeet!(Corruption, "no blocks before meta offset");
+            }
+            _ => {}
+        }
         let first_block = block_metas.first().expect("must have one block");
         require!(
             first_block.offset == 0,
             Corruption,
             "first block offset does not point to 0"
         );
-        let bloom_section = object.read(bloom_offset, footer_offset - bloom_offset)?;
-        let bloom = Bloom::decode(&bloom_section)?;
+        let bloom = if footer_offset == bloom_offset {
+            let bloom_section = object.read(bloom_offset, footer_offset - bloom_offset)?;
+            let bloom = Bloom::decode(&bloom_section)?;
+            Some(bloom)
+        } else {
+            None
+        };
         Ok(Self {
             first_key: first_block.first_key.clone(),
             last_key: last_block.last_key.clone(),
             file_object: object,
             meta_offset,
-            bloom: Some(bloom),
+            bloom,
             sst_id,
             block_metas,
             block_cache: cache,
