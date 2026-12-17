@@ -12,6 +12,16 @@ use crate::{
     key::KeyBytes,
 };
 
+/// Magic bytes (`"LSST"` in ASCII) stored in the SSTable footer to identify valid table files.
+pub const MAGIC_NUMBER: u32 = 0x4C53_5354;
+
+/// Fixed byte length of the trailing SSTable footer
+/// (`meta_offset` + `bloom_offset` + `max_ts` + `version` + `magic` + `crc32`).
+pub const SST_FOOTER_SIZE: u8 = 36;
+
+/// On-disk SSTable format version expected when opening files.
+pub const VERSION_NUMBER: u32 = 1;
+
 /// Concurrent block cache shared across SSTables, keyed by `(sst_id, block_idx)`.
 pub(crate) type BlockCache = moka::sync::Cache<(usize, usize), Arc<Block>>;
 
@@ -210,6 +220,7 @@ impl BlockMeta {
         let num_entries =
             usize::try_from((&buffer[..4]).get_u32()).context("u32 doesn't fit usize")?;
         require!(num_entries >= 1, Corruption, "must have atleast one entry");
+
         let mut metadata = &buffer[4..buffer.len() - 4];
         let rem = metadata.len() / 30;
         require!(num_entries <= rem, Corruption, "invalid entry count");
@@ -232,6 +243,7 @@ impl BlockMeta {
             let first_key_ts = metadata.get_u64();
             let bytes = Bytes::copy_from_slice(key_data);
             let first_key = KeyBytes::new(bytes, first_key_ts);
+
             let last_key_len = usize::from(metadata.get_u16());
             require!(last_key_len >= 1, Corruption, "key should not be emtpy");
             require!(
@@ -262,5 +274,121 @@ impl BlockMeta {
         }
         require!(metadata.is_empty(), Corruption, "metadata should be empty");
         Ok(block_metas)
+    }
+}
+
+/// Immutable sorted string table (SSTable) on disk.
+///
+/// An SSTable holds sorted, non-overlapping `(key, ts, value)` entries split into fixed-budget
+/// data [`Block`]s, indexed in memory by [`BlockMeta`] and guarded against unnecessary disk reads
+/// by an optional [`Bloom`] filter.
+///
+/// # On-Disk Wire Layout (big-endian)
+///
+/// ```text
+/// +--------------------------------------------------------------------------------+
+/// | Data Section (0 .. meta_offset)                                                |
+/// |   [ Block 0 | crc32 (u32) ] [ Block 1 | crc32 (u32) ] ... [ Block N | crc32 ]  |
+/// +--------------------------------------------------------------------------------+
+/// | Meta Section (meta_offset .. bloom_offset)                                     |
+/// |   [ entries (u32) | BlockMeta 0..entries | crc32 (u32) ]                       |
+/// +--------------------------------------------------------------------------------+
+/// | Bloom Section (bloom_offset .. footer_offset)                                  |
+/// |   [ filter bitset (nbytes) | k (u8) | crc32 (u32) ]                            |
+/// +--------------------------------------------------------------------------------+
+/// | Footer (last SST_FOOTER_SIZE = 36 bytes: file_size - 36 .. file_size)          |
+/// |   [ meta_offset (u64) | bloom_offset (u64) | max_ts (u64) |                    |
+/// |     version (u32)     | magic (u32)        | crc32 (u32)  ]                    |
+/// +--------------------------------------------------------------------------------+
+///     |<------------------- 32 bytes covered by footer crc32 ------------------->|
+/// ```
+///
+/// Footer field sizes: `8 + 8 + 8 + 4 + 4 + 4 = 36` bytes (`SST_FOOTER_SIZE`).
+pub struct SsTable {
+    /// Sorted per-block index (`offset`, `first_key`, `last_key`) kept in memory for block binary search.
+    block_metas: Vec<BlockMeta>,
+    /// Underlying read-only file handle (or metadata-only stub in tests) for positional `pread`s.
+    file_object: FileObject,
+    /// Byte offset where the `BlockMeta` section starts (also the exclusive end of the last data block).
+    meta_offset: u64,
+    /// Optional bloom filter over user keys in this SSTable (`None` if disabled or metadata-only).
+    bloom: Option<Bloom>,
+    /// Smallest timestamped key stored in this SSTable (`block_metas[0].first_key`).
+    first_key: KeyBytes,
+    /// Unique SSTable identifier (used for file naming `<id>.sst` and block cache keys).
+    sst_id: usize,
+    /// Largest timestamped key stored in this SSTable (`block_metas.last().last_key`).
+    last_key: KeyBytes,
+    /// Optional shared cache storing decoded blocks under `(sst_id, block_idx)`.
+    block_cache: Option<Arc<BlockCache>>,
+    /// Maximum MVCC timestamp present across all entries in this SSTable.
+    max_ts: u64,
+}
+
+impl SsTable {
+    /// Opens an existing SSTable from `object`, validating the 36-byte footer, metadata section,
+    /// and bloom filter according to the invariants documented on [`SsTable`].
+    ///
+    /// Returns `Corruption` if the file is truncated, any checksum/magic/version mismatches, or
+    /// section offsets violate bounds.
+    pub fn open(sst_id: usize, cache: Option<Arc<BlockCache>>, object: FileObject) -> Result<Self> {
+        let footer_size = u64::from(SST_FOOTER_SIZE);
+        require!(
+            object.size >= footer_size,
+            Corruption,
+            "file smaller than expected"
+        );
+        let footer_offset = object.size - footer_size;
+        let footer = object.read(footer_offset, footer_size)?;
+        let disk_crc = (&footer[footer.len() - 4..]).get_u32();
+        let mut footer = &footer[..footer.len() - 4];
+        let curr_crc = crc32fast::hash(footer);
+        require!(disk_crc == curr_crc, Corruption, "crc mismatch");
+
+        let meta_offset = footer.get_u64();
+        let bloom_offset = footer.get_u64();
+        let max_ts = footer.get_u64();
+        let version = footer.get_u32();
+        let magic = footer.get_u32();
+        require!(
+            version == VERSION_NUMBER,
+            Corruption,
+            "version number mismatch"
+        );
+        require!(magic == MAGIC_NUMBER, Corruption, "magic number mismatch");
+        require!(0 < meta_offset, Corruption, "invalid meta offset");
+        require!(
+            meta_offset < bloom_offset,
+            Corruption,
+            "offset in an unexpected order"
+        );
+        let meta_section = object.read(meta_offset, bloom_offset - meta_offset)?;
+        let block_metas = BlockMeta::decode(&meta_section)?;
+
+        let last_block = block_metas.last().expect("must have one block");
+        require!(
+            meta_offset - last_block.offset > 4,
+            Corruption,
+            "no crc present in the last block"
+        );
+        let first_block = block_metas.first().expect("must have one block");
+        require!(
+            first_block.offset == 0,
+            Corruption,
+            "first block offset does not point to 0"
+        );
+        let bloom_section = object.read(bloom_offset, footer_offset - bloom_offset)?;
+        let bloom = Bloom::decode(&bloom_section)?;
+        Ok(Self {
+            first_key: first_block.first_key.clone(),
+            last_key: last_block.last_key.clone(),
+            file_object: object,
+            meta_offset,
+            bloom: Some(bloom),
+            sst_id,
+            block_metas,
+            block_cache: cache,
+            max_ts,
+        })
     }
 }
