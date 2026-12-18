@@ -376,10 +376,8 @@ impl SsTable {
 
         let last_block = block_metas.last().expect("must have one block");
         match meta_offset.checked_sub(last_block.offset) {
-            Some(diff) if diff <= 4 => {
-                yeet!(Corruption, "no blocks before meta offset");
-            }
-            _ => {}
+            Some(diff) if diff > 4 => {}
+            _ => yeet!(Corruption, "invalid last block offset or missing crc"),
         }
         let first_block = block_metas.first().expect("must have one block");
         require!(
