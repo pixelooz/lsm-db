@@ -8,8 +8,8 @@ use bytes::{Buf, BufMut, Bytes};
 
 use crate::{
     block::Block,
-    error::{Result, require, yeet},
-    key::KeyBytes,
+    error::{Result, StorageError, require, yeet},
+    key::{Key, KeyBytes, KeySlice},
 };
 
 /// Magic bytes (`"LSST"` in ASCII) stored in the SSTable footer to identify valid table files.
@@ -387,7 +387,7 @@ impl SsTable {
             Corruption,
             "first block offset does not point to 0"
         );
-        let bloom = if footer_offset == bloom_offset {
+        let bloom = if footer_offset != bloom_offset {
             let bloom_section = object.read(bloom_offset, footer_offset - bloom_offset)?;
             let bloom = Bloom::decode(&bloom_section)?;
             Some(bloom)
@@ -405,5 +405,129 @@ impl SsTable {
             block_cache: cache,
             max_ts,
         })
+    }
+
+    /// Creates a metadata-only [`SsTable`] without a backing file handle (`file: None`) for
+    /// compaction simulator and planner tests.
+    ///
+    /// Note the parameter order: `last_key` precedes `first_key`.
+    #[cfg(test)]
+    pub fn create_meta_only(
+        sst_id: usize,
+        size: u64,
+        last_key: KeyBytes,
+        first_key: KeyBytes,
+    ) -> Self {
+        Self {
+            block_metas: Vec::new(),
+            file_object: FileObject { file: None, size },
+            meta_offset: 0,
+            bloom: None,
+            first_key,
+            sst_id,
+            last_key,
+            block_cache: None,
+            max_ts: 0,
+        }
+    }
+
+    /// Returns `true` if `key` at `read_ts` might exist in this SSTable, or `false` if it is
+    /// definitely absent (letting callers skip disk reads).
+    ///
+    /// Checks table key bounds first, then probes the optional [`Bloom`] filter by user key:
+    /// - Lower bound checks user key only (`key < first_key.bytes_ref()`), because an entry
+    ///   sharing `first_key`'s user key with `ts <= read_ts` can still appear later in the table.
+    /// - Upper bound compares `Key::new(key, read_ts) > last_key`: because entries sort by
+    ///   `(user_key ASC, ts DESC)`, `last_key` holds the smallest `ts` for its user key, so any
+    ///   visible version with `ts <= read_ts` cannot sort after `last_key`.
+    pub fn may_contain(&self, key: &[u8], read_ts: u64) -> bool {
+        if key < self.first_key.bytes_ref() || Key::new(key, read_ts) > self.last_key() {
+            return false;
+        }
+        if let Some(bloom) = &self.bloom {
+            return bloom.may_contain_key(key);
+        }
+        true
+    }
+
+    /// Returns the smallest timestamped key stored in this SSTable.
+    pub fn first_key(&self) -> KeySlice<'_> {
+        self.first_key.as_key_slice()
+    }
+
+    /// Returns the largest timestamped key stored in this SSTable.
+    pub fn last_key(&self) -> KeySlice<'_> {
+        self.last_key.as_key_slice()
+    }
+
+    /// Returns this SSTable's unique identifier (`<sst_id>.sst`).
+    pub fn sst_id(&self) -> usize {
+        self.sst_id
+    }
+
+    /// Returns the total on-disk byte size of this SSTable file.
+    pub fn size(&self) -> u64 {
+        self.file_object.size
+    }
+
+    /// Returns the number of data blocks indexed in `block_metas`.
+    pub fn num_blocks(&self) -> usize {
+        self.block_metas.len()
+    }
+
+    /// Reads, verifies, and decodes the data block at `block_idx` directly from disk.
+    ///
+    /// Each on-disk block span `[start..end]` (where `end` is the next block's offset or
+    /// `meta_offset` for the final block) is framed as:
+    ///
+    /// ```text
+    /// +---------------------------------------+--------------+
+    /// |       encoded Block bytes             | crc32 (u32)  |
+    /// +---------------------------------------+--------------+
+    /// |<--------- covered by crc32 ---------->|
+    /// ```
+    ///
+    /// Returns `InvalidInput` if `block_idx` is out of range, or `Corruption` if block offsets are
+    /// non-monotonic, the frame is `< 4` bytes, the CRC32 mismatches, or [`Block::decode`] fails.
+    pub fn read_block(&self, block_idx: usize) -> Result<Arc<Block>> {
+        require!(
+            block_idx < self.block_metas.len(),
+            InvalidInput,
+            "index less than metadata length"
+        );
+        let start = self.block_metas[block_idx].offset;
+        let end = self
+            .block_metas
+            .get(block_idx + 1)
+            .map(|bm| bm.offset)
+            .unwrap_or(self.meta_offset);
+        require!(
+            start < end,
+            Corruption,
+            "next block's offset less than current"
+        );
+        let block = self.file_object.read(start, end - start)?;
+        require!(block.len() >= 4, Corruption, "block smaller than required");
+        let disk_crc = (&block[block.len() - 4..]).get_u32();
+        let block = &block[..block.len() - 4];
+        let curr_crc = crc32fast::hash(block);
+        require!(disk_crc == curr_crc, Corruption, "crc mismatch");
+        Ok(Arc::new(Block::decode(block)?))
+    }
+
+    /// Reads the data block at `block_idx` via the shared `BlockCache` keyed by
+    /// `(sst_id, block_idx)`, falling back to [`read_block`](Self::read_block) on cache misses or
+    /// when caching is disabled.
+    ///
+    /// Concurrent misses on the same `(sst_id, block_idx)` are coalesced by `moka::try_get_with`,
+    /// converting any shared `Arc<StorageError>` back via `StorageError::from_arc`.
+    pub fn read_block_cached(&self, block_idx: usize) -> Result<Arc<Block>> {
+        if let Some(cache) = &self.block_cache {
+            cache
+                .try_get_with((self.sst_id, block_idx), || self.read_block(block_idx))
+                .map_err(StorageError::from_arc)
+        } else {
+            self.read_block(block_idx)
+        }
     }
 }
