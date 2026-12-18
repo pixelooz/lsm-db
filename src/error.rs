@@ -1,5 +1,9 @@
-use std::io;
+use std::{
+    io::{self, Error},
+    sync::Arc,
+};
 
+use anyhow::anyhow;
 use thiserror::Error;
 
 /// Custom result type where the return type is [`StorageError`].
@@ -31,6 +35,23 @@ pub enum StorageError {
     /// Write conflict in transaction.
     #[error("transactional write conflict: {0}")]
     WriteConflict(String),
+}
+
+impl StorageError {
+    pub(crate) fn from_arc(err: Arc<StorageError>) -> Self {
+        use StorageError::*;
+        match Arc::try_unwrap(err) {
+            Ok(inner) => inner,
+            Err(err_arc) => match err_arc.as_ref() {
+                IoError(err) => IoError(Error::new(err.kind(), err.to_string())),
+                Any(err) => Any(anyhow!("{err:#}")),
+                InvalidInput(err_str) => InvalidInput(err_str.clone()),
+                Closed => Closed,
+                Corruption(err_str) => Corruption(err_str.clone()),
+                WriteConflict(err_str) => WriteConflict(err_str.clone()),
+            },
+        }
+    }
 }
 
 /// Returns early from the current function with a [`StorageError`].
