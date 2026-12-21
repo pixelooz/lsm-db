@@ -156,11 +156,13 @@ impl SsTableBuilder {
         let meta_offset = self.encoded_data.len();
         BlockMeta::encode(&self.block_metas, &mut self.encoded_data)?;
         let bloom_offset = self.encoded_data.len();
+        // 1% target false-positive rate (~10 bits per key).
         let bits_per_key = Bloom::bloom_bits_per_key(0.01);
         let bloom = Bloom::build_from_key_hashes(&self.key_hashes, bits_per_key);
         bloom.encode(&mut self.encoded_data);
         let meta_offset = u64::try_from(meta_offset).context("usize doesn't fit u64")?;
         let bloom_offset = u64::try_from(bloom_offset).context("usize doesn't fit u64")?;
+        // Footer field order must match SsTable::open; CRC32 covers only these 32 bytes.
         let footer_offset = self.encoded_data.len();
         self.encoded_data.put_u64(meta_offset);
         self.encoded_data.put_u64(bloom_offset);
