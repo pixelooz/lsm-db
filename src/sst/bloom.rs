@@ -106,7 +106,7 @@ impl Bloom {
     /// Uses the standard bloom filter sizing formula `ceil(-ln(p) / (ln 2)^2)` (for example,
     /// `0.01` gives `10` bits per key). Out-of-range or non-finite rates (`<= 0.0`, `>= 1.0`,
     /// `NaN`, `inf`) fall back to `1` bit per key, and valid values always return at least `1`.
-    pub fn bloom_bits_per_key(_entries: usize, false_positive_rate: f64) -> usize {
+    pub fn bloom_bits_per_key(false_positive_rate: f64) -> usize {
         if !false_positive_rate.is_finite()
             || false_positive_rate <= 0.0
             || false_positive_rate >= 1.0
