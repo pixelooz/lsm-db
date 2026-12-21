@@ -1,9 +1,12 @@
 pub mod bloom;
+pub mod builder;
+
+pub use bloom::Bloom;
+pub use builder::SsTableBuilder;
 
 use std::{fs::File, io::Write, mem::DropGuard, os::unix::fs::FileExt, path::Path, sync::Arc};
 
 use anyhow::Context;
-pub use bloom::Bloom;
 use bytes::{Buf, BufMut, Bytes};
 
 use crate::{

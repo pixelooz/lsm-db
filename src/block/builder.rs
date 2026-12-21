@@ -3,7 +3,7 @@ use bytes::BufMut;
 use crate::{
     block::{Block, KIND_DELETE, KIND_PUT},
     error::{Result, require, yeet},
-    key::{KeySlice, KeyVec, MAX_KEY_LEN, MAX_VAL_LEN, ValueRef},
+    key::{Key, KeyBytes, KeySlice, MAX_KEY_LEN, MAX_VAL_LEN, ValueRef},
 };
 
 /// Incrementally builds a [`Block`] from sorted `(key, ts, value)` entries up to a target byte budget.
@@ -27,9 +27,9 @@ pub struct BlockBuilder {
     /// Buffer accumulating serialized, prefix-compressed entries.
     data: Vec<u8>,
     /// First key added to the block; used as the shared prefix reference for later entries.
-    first_key: KeyVec,
+    pub(crate) first_key: KeyBytes,
     /// Most recently added key in the block.
-    last_key: KeyVec,
+    pub(crate) last_key: KeyBytes,
     /// Soft target size in bytes for the encoded block (entries + offset trailer + count footer).
     block_size: usize,
 }
@@ -45,13 +45,11 @@ impl BlockBuilder {
         if key.is_empty() || key.len() > MAX_KEY_LEN {
             yeet!(InvalidInput, "key either empty or too large");
         }
-        if !key.is_empty() {
-            require!(
-                self.last_key.as_key_slice() < key,
-                InvalidInput,
-                "key is not strictly increasing"
-            );
-        }
+        require!(
+            self.last_key.as_key_slice() < key,
+            InvalidInput,
+            "key is not strictly increasing"
+        );
         match value.as_bytes() {
             Some(items) if items.len() > MAX_VAL_LEN => {
                 yeet!(InvalidInput, "value too large")
@@ -95,9 +93,9 @@ impl BlockBuilder {
             ValueRef::Delete => self.data.put_u8(KIND_DELETE),
         }
         if self.first_key.is_empty() {
-            self.first_key = key.to_key_vec();
+            self.first_key = key.to_key_bytes();
         }
-        self.last_key = key.to_key_vec();
+        self.last_key = key.to_key_bytes();
         Ok(true)
     }
 
@@ -120,8 +118,8 @@ impl BlockBuilder {
             offsets: Vec::new(),
             data: Vec::new(),
             block_size,
-            first_key: KeyVec::empty(),
-            last_key: KeyVec::empty(),
+            first_key: Key::empty().into_key_bytes(),
+            last_key: Key::empty().into_key_bytes(),
         }
     }
 
