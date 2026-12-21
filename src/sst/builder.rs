@@ -162,6 +162,7 @@ impl SsTableBuilder {
         bloom.encode(&mut self.encoded_data);
         let meta_offset = u64::try_from(meta_offset).context("usize doesn't fit u64")?;
         let bloom_offset = u64::try_from(bloom_offset).context("usize doesn't fit u64")?;
+
         // Footer field order must match SsTable::open; CRC32 covers only these 32 bytes.
         let footer_offset = self.encoded_data.len();
         self.encoded_data.put_u64(meta_offset);
@@ -169,6 +170,7 @@ impl SsTableBuilder {
         self.encoded_data.put_u64(self.max_ts);
         self.encoded_data.put_u32(VERSION_NUMBER);
         self.encoded_data.put_u32(MAGIC_NUMBER);
+
         let crc_hash = crc32fast::hash(&self.encoded_data[footer_offset..]);
         self.encoded_data.put_u32(crc_hash);
         let file_object = FileObject::create_write(path.as_ref(), &self.encoded_data)?;
