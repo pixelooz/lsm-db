@@ -1,8 +1,10 @@
 pub mod bloom;
 pub mod builder;
+pub mod iterator;
 
 pub use bloom::Bloom;
 pub use builder::SsTableBuilder;
+pub use iterator::SsTableIterator;
 
 use std::{fs::File, io::Write, mem::DropGuard, os::unix::fs::FileExt, path::Path, sync::Arc};
 
@@ -474,6 +476,15 @@ impl SsTable {
     /// Returns the number of data blocks indexed in `block_metas`.
     pub fn num_blocks(&self) -> usize {
         self.block_metas.len()
+    }
+
+    /// Returns the index of the candidate data block that may contain `key` using binary search
+    /// over `block_metas` (`first_key` sorted ascending by `user_key ASC, ts DESC`).
+    ///
+    /// Returns `0` if `key` precedes block `0`'s first key (or if `block_metas` is empty).
+    pub fn find_block_index(&self, key: KeySlice<'_>) -> usize {
+        self.block_metas
+            .partition_point(|bm| bm.last_key.as_key_slice() < key)
     }
 
     /// Reads, verifies, and decodes the data block at `block_idx` directly from disk.
