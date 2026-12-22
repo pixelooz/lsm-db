@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use crate::{block::BlockIterator, error::Result, key::KeySlice, sst::SsTable};
+use crate::{
+    block::BlockIterator, error::Result, iterator::StorageIterator, key::KeySlice, sst::SsTable,
+};
 
 /// Cursor-style iterator over all sorted `(key, ts, value)` entries in an [`SsTable`].
 ///
@@ -105,5 +107,51 @@ impl SsTableIterator {
             block_iter = BlockIterator::create_and_seek_to_first(block);
         }
         Ok((block_index, Some(block_iter)))
+    }
+}
+
+impl StorageIterator for SsTableIterator {
+    type KeyType<'a> = KeySlice<'a>;
+
+    fn key(&self) -> Self::KeyType<'_> {
+        self.block_iter.as_ref().expect("is valid").key()
+    }
+
+    fn value(&self) -> crate::key::ValueRef<'_> {
+        self.block_iter.as_ref().expect("is valid").value()
+    }
+
+    fn is_valid(&self) -> bool {
+        self.block_iter
+            .as_ref()
+            .is_some_and(BlockIterator::is_valid)
+    }
+
+    fn next(&mut self) -> Result<()> {
+        let block_iter = match self.block_iter.as_mut() {
+            Some(iter) if iter.is_valid() => iter,
+            _ => return Ok(()),
+        };
+        block_iter.next();
+        if block_iter.is_valid() {
+            return Ok(());
+        }
+        self.block_index += 1;
+        if self.block_index < self.sst.num_blocks() {
+            self.block_iter = None;
+            return Ok(());
+        }
+        match self.sst.read_block_cached(self.block_index) {
+            Ok(block) => {
+                let iter = BlockIterator::create_and_seek_to_first(block);
+                self.block_iter = Some(iter);
+                Ok(())
+            }
+            Err(err) => {
+                self.block_index = self.sst.num_blocks();
+                self.block_iter = None;
+                Err(err)
+            }
+        }
     }
 }
