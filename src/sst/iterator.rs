@@ -137,7 +137,7 @@ impl StorageIterator for SsTableIterator {
             return Ok(());
         }
         self.block_index += 1;
-        if self.block_index < self.sst.num_blocks() {
+        if self.block_index >= self.sst.num_blocks() {
             self.block_iter = None;
             return Ok(());
         }
