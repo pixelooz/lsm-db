@@ -1,7 +1,9 @@
+pub mod concat_iterator;
 pub mod fused_iterator;
 pub mod merge_iterator;
 pub mod two_merge_iterator;
 
+pub use concat_iterator::SstConcatIterator;
 pub use fused_iterator::FusedIterator;
 pub use merge_iterator::MergeIterator;
 pub use two_merge_iterator::TwoMergeIterator;
