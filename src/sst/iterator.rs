@@ -93,7 +93,7 @@ impl SsTableIterator {
         key: KeySlice<'_>,
     ) -> Result<(usize, Option<BlockIterator>)> {
         let mut block_index = sst.find_block_index(key);
-        if block_index >= sst.num_blocks() {
+        if sst.num_blocks() <= block_index {
             return Ok((sst.num_blocks(), None));
         }
         let block = sst.read_block_cached(block_index)?;
@@ -102,10 +102,11 @@ impl SsTableIterator {
             return Ok((block_index, Some(block_iter)));
         }
         block_index += 1;
-        if block_index < sst.num_blocks() {
-            let block = sst.read_block_cached(block_index)?;
-            block_iter = BlockIterator::create_and_seek_to_first(block);
+        if sst.num_blocks() <= block_index {
+            return Ok((block_index, None));
         }
+        let block = sst.read_block_cached(block_index)?;
+        block_iter = BlockIterator::create_and_seek_to_first(block);
         Ok((block_index, Some(block_iter)))
     }
 }
