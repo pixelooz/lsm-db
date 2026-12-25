@@ -125,3 +125,35 @@ fn validate_sst(ss_tables: &[Arc<SsTable>]) -> Result<()> {
     );
     Ok(())
 }
+
+impl StorageIterator for SstConcatIterator {
+    type KeyType<'a> = KeySlice<'a>;
+
+    fn key(&self) -> Self::KeyType<'_> {
+        self.current.as_ref().expect("is valid").key()
+    }
+
+    fn value(&self) -> crate::key::ValueRef<'_> {
+        self.current.as_ref().expect("is valid").value()
+    }
+
+    fn is_valid(&self) -> bool {
+        self.current.is_some()
+    }
+
+    fn next(&mut self) -> Result<()> {
+        let iter = match self.current.as_mut() {
+            Some(iter) => iter,
+            None => return Ok(()),
+        };
+        if let Err(err) = iter.next() {
+            self.current = None;
+            return Err(err);
+        }
+        self.move_until_valid()
+    }
+
+    fn num_active_iterators(&self) -> usize {
+        usize::from(self.current.is_some())
+    }
+}
