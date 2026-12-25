@@ -90,6 +90,7 @@ impl FileObject {
         drop(tmp_file);
         std::fs::rename(&*tmp_guard, path)?;
         DropGuard::dismiss(tmp_guard);
+        // TODO: move dir syncing to a function of its own `sync_dir()`
         if let Some(parent) = path.parent() {
             let dir_path = if parent.as_os_str().is_empty() {
                 Path::new(".")
@@ -105,9 +106,12 @@ impl FileObject {
 
     /// Opens an existing SSTable file at `path` in read-only mode and records its byte length.
     pub fn open(path: &Path) -> Result<Self> {
-        let file = Some(File::open(path)?);
-        let size = file.as_ref().unwrap().metadata()?.len();
-        Ok(Self { file, size })
+        let file = File::open(path)?;
+        let len = file.metadata()?.len();
+        Ok(Self {
+            file: Some(file),
+            size: len,
+        })
     }
 }
 
@@ -278,7 +282,9 @@ impl BlockMeta {
             }
             block_metas.push(curr);
         }
-        require!(metadata.is_empty(), Corruption, "metadata should be empty");
+        if !metadata.is_empty() {
+            yeet!(Corruption, "metadata not empty; has trailing bytes");
+        }
         Ok(block_metas)
     }
 }
@@ -507,7 +513,7 @@ impl SsTable {
         require!(
             block_idx < self.block_metas.len(),
             InvalidInput,
-            "index less than metadata length"
+            "block index `>=` metadata length"
         );
         let start = self.block_metas[block_idx].offset;
         let end = self
