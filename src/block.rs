@@ -54,6 +54,7 @@ pub(crate) const KIND_DELETE: u8 = 0;
 ///
 /// - `kind = 0` (`KIND_DELETE`): tombstone, no `val_len` or `val` bytes follow.
 /// - `kind = 1` (`KIND_PUT`): live value, followed by `val_len (u16)` and `val` bytes.
+#[derive(Debug)]
 pub struct Block {
     /// Concatenated serialized entries (`overlap_len | rest_len | rest_key | ts | kind | [val_len | val]`).
     pub(crate) data: Vec<u8>,

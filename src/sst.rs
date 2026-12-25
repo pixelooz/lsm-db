@@ -28,12 +28,13 @@ pub const SST_FOOTER_SIZE: u8 = 36;
 pub const VERSION_NUMBER: u32 = 1;
 
 /// Concurrent block cache shared across SSTables, keyed by `(sst_id, block_idx)`.
-pub(crate) type BlockCache = moka::sync::Cache<(usize, usize), Arc<Block>>;
+pub type BlockCache = moka::sync::Cache<(usize, usize), Arc<Block>>;
 
 /// Wrapper around an immutable on-disk SSTable file providing thread-safe positional reads
 /// (`pread`) and crash-safe atomic file creation.
 ///
 /// May hold `file: None` in tests for metadata-only mock SSTables used by compaction simulations.
+#[derive(Debug)]
 pub struct FileObject {
     /// Read-only handle to the backing file, or `None` for metadata-only test stubs.
     file: Option<File>,
@@ -309,6 +310,7 @@ impl BlockMeta {
 /// ```
 ///
 /// Footer field sizes: `8 + 8 + 8 + 4 + 4 + 4 = 36` bytes (`SST_FOOTER_SIZE`).
+#[derive(Debug)]
 pub struct SsTable {
     /// Sorted per-block index (`offset`, `first_key`, `last_key`) kept in memory for block binary search.
     block_metas: Vec<BlockMeta>,
